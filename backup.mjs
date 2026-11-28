@@ -1,6 +1,7 @@
 const FORMAT='quiet-bookshelf-backup';
-const GLOBAL=new Set(['qb.clientId','qb.preferences','qb.sort']);
+const GLOBAL=new Set(['qb.clientId','qb.googleClientId','qb.preferences','qb.sort']);
 const uuid=/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+const googleClientId=/^[\w.-]{1,256}\.apps\.googleusercontent\.com$/i;
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const safeId=x=>typeof x==='string'&&x.length>0&&x.length<=1024&&!['__proto__','constructor','prototype'].includes(x)&&!/[\u0000-\u001f]/u.test(x);
 const fail=()=>{throw Error('本棚のバックアップ形式を確認してください。対応していないデータが含まれています。');};
@@ -11,6 +12,7 @@ export function backupKey(key){
 }
 function cleanValue(type,value){
  if(type==='clientId'){if(typeof value!=='string'||!uuid.test(value))fail();return value;}
+ if(type==='googleClientId'){if(typeof value!=='string'||!googleClientId.test(value))fail();return value;}
  if(type==='sort'){if(!['name','added','modified','favorites','finished-last','favorites-unread','rating-desc','rating-asc','author'].includes(value))fail();return ['favorites','favorites-unread'].includes(value)?'rating-desc':value;}
  if(type==='preferences'){
   if(!plain(value))fail();const clean=Object.create(null);
@@ -64,7 +66,7 @@ export function importBackup(storage,value){
   let merged=incoming;
   if(info.type==='progress'&&current){merged=Object.assign(Object.create(null),current);for(const [id,position] of Object.entries(incoming))if(!merged[id]||position.at>merged[id].at)merged[id]=position;}
   if(info.type==='favorites'&&current)merged=Object.assign(Object.create(null),incoming,current);
-  if(['folder','clientId'].includes(info.type)&&current!==null)merged=current;
+  if(['folder','clientId','googleClientId'].includes(info.type)&&current!==null)merged=current;
   before.set(key,old);writes.set(key,JSON.stringify(merged));
  }
  try{for(const [key,value] of writes)storage.setItem(key,value);}catch(error){
