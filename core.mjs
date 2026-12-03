@@ -26,6 +26,18 @@ export function parseFolderId(input){
  return /^[a-zA-Z0-9_-]{3,256}$/.test(raw)?raw:'';
 }
 export function normalizeSort(order){return ['favorites','favorites-unread'].includes(order)?'rating-desc':['name','added','modified','rating-desc','rating-asc','author','finished-last'].includes(order)?order:'name';}
+export function normalizeLengthFilter(filter){return ['all','short','medium','long'].includes(filter)?filter:'all';}
+export function lengthCategory(count){
+ if(!Number.isSafeInteger(count)||count<0)return '';
+ if(count<=25000)return 'short';
+ if(count<=90000)return 'medium';
+ return 'long';
+}
+export function filterByLength(items,filter,{getCount=()=>null}={}){
+ filter=normalizeLengthFilter(filter);
+ if(filter==='all')return [...items];
+ return items.filter(book=>lengthCategory(getCount(book))===filter);
+}
 export function sorted(items,order,{progress={},isFavorite=()=>false,getRating=book=>isFavorite(book)?5:0,getAuthor=()=>''}={}){
  order=normalizeSort(order);
  const byName=(a,b)=>a.name.localeCompare(b.name,'ja',{numeric:true});
