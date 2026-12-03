@@ -26,6 +26,8 @@ const preferences={size:18,line:'2',font:'serif',theme:'paper',encoding:'auto',.
 let session=null,account=null,folder=null,books=[],progress={},demo=false,current=null,bytes=null,loading=false,pickerStack=[],shelfScroll=0,scrollTimer;
 const namespace=()=>`qb.${demo?'demo':account?.sub||'none'}`;
 const activeClientId=()=>read('qb.googleClientId','')||DEFAULT_GOOGLE_CLIENT_ID;
+const savedAccount=()=>read('qb.googleAccount',null);
+let tokenRefreshPromise=null;
 let countCache={},countOwner='',countRun=0;
 const countFields=new Map(),captionFields=new Map();
 
@@ -55,7 +57,7 @@ function updateBookCardFromStorage(book){
  }
  renderContinueSection();
 }
-function scanBookCounts(){const run=++countRun,owner=namespace(),encoding=preferences.encoding,isDemo=demo;void scanCounts([...books],{cache:countCache,encoding,isCurrent:()=>run===countRun&&owner===namespace()&&encoding===preferences.encoding,load:async book=>isDemo?book.text:decodeText(await downloadBook(book.id,token),encoding),onResult:(book,error)=>{if(!error){if(countCache[countKey(book)])countCache[countKey(book)].name=book.name;write(owner+'.counts',countCache);if(!isDemo&&account?.sub){const migrated=migrateLegacyByFingerprint(localStorage,account.sub,book,countCache[countKey(book)]);if(migrated.ratingsMigrated||migrated.progressMigrated){progress=read(namespace()+'.progress',{});updateBookCardFromStorage(book);}}}const field=countFields.get(countKey(book));if(field){field.textContent=error?'文字数 未取得':countLabel(book);field.title=error?'本棚を更新すると再取得します':'空白・改行を除いた文字数';}const caption=captionFields.get(countKey(book));if(caption&&!error){setCaption(caption,cachedCaption(countCache,book,encoding));requestAnimationFrame(fitCoverCaptions);scheduleAuthorSort();}if(!error&&lengthFilter!=='all')scheduleFilterRefresh();}});}
+function scanBookCounts(){const run=++countRun,owner=namespace(),encoding=preferences.encoding,isDemo=demo;void scanCounts([...books],{cache:countCache,encoding,isCurrent:()=>run===countRun&&owner===namespace()&&encoding===preferences.encoding,load:async book=>isDemo?book.text:decodeText(await downloadBook(book.id,()=>token(false)),encoding),onResult:(book,error)=>{if(!error){if(countCache[countKey(book)])countCache[countKey(book)].name=book.name;write(owner+'.counts',countCache);if(!isDemo&&account?.sub){const migrated=migrateLegacyByFingerprint(localStorage,account.sub,book,countCache[countKey(book)]);if(migrated.ratingsMigrated||migrated.progressMigrated){progress=read(namespace()+'.progress',{});updateBookCardFromStorage(book);}}}const field=countFields.get(countKey(book));if(field){field.textContent=error?'文字数 未取得':countLabel(book);field.title=error?'本棚を更新すると再取得します':'空白・改行を除いた文字数';}const caption=captionFields.get(countKey(book));if(caption&&!error){setCaption(caption,cachedCaption(countCache,book,encoding));requestAnimationFrame(fitCoverCaptions);scheduleAuthorSort();}if(!error&&lengthFilter!=='all')scheduleFilterRefresh();}});}
 
 let ratingTarget=null,authorSortFrame=0,filterRefreshFrame=0;
 let lengthFilter=normalizeLengthFilter(read('qb.lengthFilter','all'));
@@ -81,13 +83,13 @@ const guarded=fn=>async(...args)=>{try{await fn(...args);}catch(e){notice(errorT
 function applyPreferences(){document.body.dataset.theme=preferences.theme;document.documentElement.style.setProperty('--read-size',preferences.size+'px');document.documentElement.style.setProperty('--read-line',preferences.line);document.documentElement.style.setProperty('--read-font',preferences.font==='serif'?"'Yu Mincho','Noto Serif JP',serif":"'Noto Sans JP','Yu Gothic',Meiryo,sans-serif");$('font-size').value=preferences.size;$('size-value').value=preferences.size;$('line-height').value=preferences.line;$('font').value=preferences.font;$('theme').value=preferences.theme;$('encoding').value=preferences.encoding;}
 function showSetup(){$('client-id').value=activeClientId();$('js-origin').textContent=location.origin;$('setup-help').open=!$('client-id').value;$('account-area').hidden=!account;$('account-name').textContent=account?.email||account?.name||'';$('setup-error').textContent='';$('setup-dialog').showModal();}
 
-function requestAccessToken(clientId,prompt='select_account'){
+function requestAccessToken(clientId,prompt='select_account',hint=''){
  return new Promise((resolve,reject)=>{
   if(!globalThis.google?.accounts?.oauth2?.initTokenClient){
    reject(Error('Googleのログイン機能を読み込めませんでした。再読み込みしてください。'));
    return;
   }
-  const client=google.accounts.oauth2.initTokenClient({
+  const config={
    client_id:clientId,
    scope:DRIVE_SCOPE,
    callback:response=>{
@@ -112,7 +114,9 @@ function requestAccessToken(clientId,prompt='select_account'){
      reject(Error('Googleログインを開始できませんでした。もう一度お試しください。'));
     }
    }
-  });
+  };
+  if(hint)config.hint=hint;
+  const client=google.accounts.oauth2.initTokenClient(config);
   client.requestAccessToken({prompt});
  });
 }
@@ -146,21 +150,43 @@ async function resolveGoogleAccount(accessToken){
  return {sub:String(accountId),email:about?.user?.emailAddress||'',name:about?.user?.displayName||''};
 }
 
-async function token(){
- const currentSession=session||readSession();
- if(!currentSession?.accessToken||Date.now()>=Number(currentSession.expiresAt||0)){
-  session=null;clearSession();
-  throw Error('ログインの期限が切れました。設定からGoogleにログインし直してください。');
- }
- session=currentSession;
- return currentSession.accessToken;
+async function refreshTokenInteractive(){
+ if(tokenRefreshPromise)return tokenRefreshPromise;
+ const id=activeClientId();
+ if(!GOOGLE_CLIENT_ID_RE.test(id))throw Error('設定からGoogleにログインしてください。');
+ const hint=account?.email||savedAccount()?.email||'';
+ tokenRefreshPromise=(async()=>{
+  const authResult=await requestAccessToken(id,'',hint);
+  const user=account||await resolveGoogleAccount(authResult.accessToken);
+  account=user;
+  write('qb.googleAccount',user);
+  session={accessToken:authResult.accessToken,expiresAt:authResult.expiresAt,account:user};
+  writeSession(session);
+  return authResult.accessToken;
+ })();
+ try{return await tokenRefreshPromise;}finally{tokenRefreshPromise=null;}
 }
 
-async function driveGet(path){
+async function token(interactive=false){
+ const currentSession=session||readSession();
+ if(currentSession?.accessToken&&Date.now()<Number(currentSession.expiresAt||0)){
+  session=currentSession;
+  return currentSession.accessToken;
+ }
+ session=null;clearSession();
+ if(interactive)return refreshTokenInteractive();
+ throw Error('ログインの期限が切れました。本を開くか「更新」を押すと再接続します。');
+}
+
+async function driveGet(path,interactive=true,retried=false){
  const url=DRIVE_API+path;
- const response=await fetch(url,{headers:{Authorization:`Bearer ${await token()}`},cache:'no-store'});
+ const response=await fetch(url,{headers:{Authorization:`Bearer ${await token(interactive)}`},cache:'no-store'});
  if(!response.ok){
-  if(response.status===401){session=null;clearSession();throw Error('Googleへの接続が切れました。設定からログインし直してください。');}
+  if(response.status===401){
+   session=null;clearSession();
+   if(interactive&&!retried)return driveGet(path,true,true);
+   throw Error('Googleへの接続が切れました。もう一度お試しいただくか、設定からログインし直してください。');
+  }
   if(response.status===403)throw Error('読み取りが許可されていません。Google CloudのDrive API設定と権限を確認してください。');
   if(response.status===404)throw Error('フォルダかファイルが見つかりません。移動・削除されていないか確認してください。');
   if(response.status===429)throw Error('Google Driveへのアクセスが混み合っています。少し待って更新してください。');
@@ -274,7 +300,7 @@ async function openBook(book){
  try{
   let buffer;
   if(demo){buffer=new TextEncoder().encode(book.text).buffer;}
-  else{buffer=await downloadBook(book.id,token);}
+  else{buffer=await downloadBook(book.id,()=>token(true));}
   const text=decodeText(buffer,preferences.encoding);
   saveCount(book,text);
   shelfScroll=window.scrollY;bytes=buffer;current=book;
@@ -296,7 +322,34 @@ function closeReader(){if($('reader').hidden)return;savePosition();current=null;
 
 function demoShelf(){demo=true;folder=null;progress=read(namespace()+'.progress',{});const intro='夕方の雨は、いつのまにか上がっていた。窓を少し開けると、湿った土と、遠くの夕飯の匂いがした。\n\n読みかけの本を伏せて、私は外へ出ることにした。行き先は決めず、川のほうへ歩いてみようと思った。\n\n道にはまだ小さな水たまりが残っていた。街灯の光がそのひとつひとつに映って、足もとに別の街が続いているようだった。\n\n橋の上で立ち止まる。水の流れる音だけが、静かに聞こえていた。';books=['夜の散歩道','雨の日の喫茶店','季節のあわい','旅の記録'].map((name,i)=>({id:`sample-${i}`,driveId:'demo',name:name+'.txt',mimeType:'text/plain',file:{mimeType:'text/plain'},eTag:'sample-authors-v2',createdDateTime:new Date(2026,9,i+1).toISOString(),lastModifiedDateTime:new Date(2026,9,i+1).toISOString(),text:['山田花子','佐藤一','鈴木春','高橋旅人'][i]+'\n'+['雨上がりの街を、あてもなく歩いた夜。','窓辺の席で過ごす、静かな午後の話。','春と夏のあいだに見つけた、小さな記録。','いつかまた訪れたい場所の覚え書き。'][i]+'\n\n'+intro+'\n\n'+intro+'\n\n'+intro}));notice('見本の文章です。実際の本はGoogle Driveを接続すると表示されます。');$('updated').textContent='';renderBooks();}
 
-$('settings-open').onclick=showSetup;$('start').onclick=showSetup;$('sample').onclick=demoShelf;
+async function reconnectGoogle(){
+ const id=activeClientId();
+ if(!GOOGLE_CLIENT_ID_RE.test(id)){showSetup();return;}
+ $('start').disabled=true;notice('Google Driveに接続しています…');
+ try{
+  const hint=savedAccount()?.email||'';
+  const authResult=await requestAccessToken(id,'',hint);
+  const user=await resolveGoogleAccount(authResult.accessToken);
+  write('qb.googleAccount',user);
+  session={accessToken:authResult.accessToken,expiresAt:authResult.expiresAt,account:user};
+  writeSession(session);
+  account=user;
+  useAccount();
+  if(folder)await refresh();
+  else await openPicker();
+ }catch(e){
+  notice(errorText(e),true);
+ }finally{
+  $('start').disabled=false;
+ }
+}
+function updateStartButton(){
+ const canQuickReconnect=GOOGLE_CLIENT_ID_RE.test(activeClientId())&&!!savedAccount()?.sub;
+ $('start').textContent=canQuickReconnect?'Google Driveに再接続する':'Google Driveを接続する';
+}
+$('settings-open').onclick=showSetup;
+$('start').onclick=()=>{if(GOOGLE_CLIENT_ID_RE.test(activeClientId())&&savedAccount()?.sub)void reconnectGoogle();else showSetup();};
+$('sample').onclick=demoShelf;
 $('refresh').onclick=guarded(refresh);$('choose-folder').onclick=guarded(openPicker);
 
 $('connect').onclick=async()=>{
@@ -310,9 +363,11 @@ $('connect').onclick=async()=>{
   if(!write('qb.googleClientId',id))throw Error('ブラウザの保存が無効です。サイトデータの保存を許可してください。');
   const authResult=await requestAccessToken(id,'select_account');
   const user=await resolveGoogleAccount(authResult.accessToken);
+  write('qb.googleAccount',user);
   session={accessToken:authResult.accessToken,expiresAt:authResult.expiresAt,account:user};
   writeSession(session);
   account=user;
+  updateStartButton();
   $('setup-dialog').close();
   useAccount();
   if(folder)await refresh();
@@ -330,7 +385,9 @@ $('disconnect').onclick=()=>{
   try{google.accounts.oauth2.revoke(currentToken,()=>{});}catch{}
  }
  clearSession();
+ write('qb.googleAccount',null);
  session=null;account=null;demo=false;books=[];folder=null;progress={};
+ updateStartButton();
  $('setup-dialog').close();$('library').hidden=true;$('welcome').hidden=false;$('choose-folder').hidden=true;$('refresh').disabled=true;
  $('folder-label').textContent='Google Drive とつなぐ、あなただけの本棚';
  notice('この端末のログインを解除しました。');
@@ -371,6 +428,7 @@ for(const [id,key] of [['font-size','size'],['line-height','line'],['font','font
 addEventListener('scroll',()=>{if(!current)return;clearTimeout(scrollTimer);scrollTimer=setTimeout(savePosition,180);},{passive:true});addEventListener('pagehide',savePosition);document.addEventListener('visibilitychange',()=>{if(document.hidden)savePosition();});
 makeStars('reader-stars',chooseReaderRating);makeStars('dialog-stars',chooseShelfRating);$('reader-rating-clear').onclick=()=>chooseReaderRating(0);$('rating-clear').onclick=()=>chooseShelfRating(0);
 applyPreferences();
+updateStartButton();
 
 (async()=>{
  const savedSession=readSession();
