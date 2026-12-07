@@ -27,6 +27,8 @@ export function parseFolderId(input){
 }
 export function normalizeSort(order){return ['favorites','favorites-unread'].includes(order)?'rating-desc':['name','added','modified','rating-desc','rating-asc','author','finished-last'].includes(order)?order:'name';}
 export function normalizeLengthFilter(filter){return ['all','short','medium','long'].includes(filter)?filter:'all';}
+export function normalizeContentFilter(filter){return ['all','general','nsfw'].includes(filter)?filter:'all';}
+export function isFinished(entry){return Boolean(entry&&(entry.finished===true||(entry.ratio??0)>=.995));}
 export function lengthCategory(count){
  if(!Number.isSafeInteger(count)||count<0)return '';
  if(count<=25000)return 'short';
@@ -38,10 +40,15 @@ export function filterByLength(items,filter,{getCount=()=>null}={}){
  if(filter==='all')return [...items];
  return items.filter(book=>lengthCategory(getCount(book))===filter);
 }
+export function filterByContentRating(items,filter,{getContentRating=()=>null}={}){
+ filter=normalizeContentFilter(filter);
+ if(filter==='all')return [...items];
+ return items.filter(book=>getContentRating(book)===filter);
+}
 export function sorted(items,order,{progress={},isFavorite=()=>false,getRating=book=>isFavorite(book)?5:0,getAuthor=()=>''}={}){
  order=normalizeSort(order);
  const byName=(a,b)=>a.name.localeCompare(b.name,'ja',{numeric:true});
- const finished=book=>(progress[book.id]?.ratio??0)>=.995;
+ const finished=book=>isFinished(progress[book.id]);
  return [...items].sort((a,b)=>{
   if(order==='finished-last'){
    const rank=Number(finished(a))-Number(finished(b));if(rank)return rank;

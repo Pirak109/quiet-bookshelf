@@ -7,7 +7,7 @@ const safeId=x=>typeof x==='string'&&x.length>0&&x.length<=1024&&!['__proto__','
 const fail=()=>{throw Error('本棚のバックアップ形式を確認してください。対応していないデータが含まれています。');};
 export function backupKey(key){
  if(GLOBAL.has(key))return {type:key.slice(3)};
- const match=/^qb\.(.{1,300})\.(folder|progress|favorites)$/u.exec(key);
+ const match=/^qb\.(.{1,300})\.(folder|progress|favorites|bookmarks|notes)$/u.exec(key);
  return match&&safeId(match[1])&&!['demo','none'].includes(match[1])?{account:match[1],type:match[2]}:null;
 }
 function cleanValue(type,value){
@@ -35,9 +35,17 @@ function cleanValue(type,value){
    let tuple;try{tuple=JSON.parse(key);}catch{fail();}
    if(!Array.isArray(tuple)||tuple.length!==2||typeof tuple[0]!=='string'||!safeId(tuple[1])||!(typeof entry==='boolean'||Number.isInteger(entry)&&entry>=0&&entry<=5))fail();
    if(entry!==false)clean[key]=entry===true?5:entry;
+  }else if(type==='bookmarks'){
+   let tuple;try{tuple=JSON.parse(key);}catch{fail();}
+   if(!Array.isArray(tuple)||tuple.length!==2||typeof tuple[0]!=='string'||!safeId(tuple[1])||typeof entry!=='boolean')fail();
+   clean[key]=entry;
+  }else if(type==='notes'){
+   let tuple;try{tuple=JSON.parse(key);}catch{fail();}
+   if(!Array.isArray(tuple)||tuple.length!==2||typeof tuple[0]!=='string'||!safeId(tuple[1])||typeof entry!=='string'||entry.length>500)fail();
+   clean[key]=entry;
   }else if(type==='progress'){
-   if(!plain(entry)||!Number.isFinite(entry.ratio)||entry.ratio<0||entry.ratio>1||!Number.isFinite(entry.at)||entry.at<0)fail();
-   clean[key]={ratio:entry.ratio,at:entry.at};
+   if(!plain(entry)||!Number.isFinite(entry.ratio)||entry.ratio<0||entry.ratio>1||!Number.isFinite(entry.at)||entry.at<0||(entry.finished!==undefined&&typeof entry.finished!=='boolean'))fail();
+   clean[key]=entry.finished?{ratio:entry.ratio,at:entry.at,finished:true}:{ratio:entry.ratio,at:entry.at};
   }else fail();
  }
  return clean;
@@ -64,8 +72,8 @@ export function importBackup(storage,value){
   const info=backupKey(key),old=storage.getItem(key);let current=null;
   if(old!==null){try{current=cleanValue(info.type,JSON.parse(old));}catch{throw Error('現在の保存データを安全に読み取れないため、取り込みを中止しました。');}}
   let merged=incoming;
-  if(info.type==='progress'&&current){merged=Object.assign(Object.create(null),current);for(const [id,position] of Object.entries(incoming))if(!merged[id]||position.at>merged[id].at)merged[id]=position;}
-  if(info.type==='favorites'&&current)merged=Object.assign(Object.create(null),incoming,current);
+  if(info.type==='progress'&&current){merged=Object.assign(Object.create(null),current);for(const [id,position] of Object.entries(incoming)){const prev=merged[id];const wasFinished=Boolean(prev?.finished||position.finished||(prev?.ratio??0)>=.995||position.ratio>=.995);const chosen=!prev||position.at>prev.at?position:prev;merged[id]=wasFinished?{ratio:chosen.ratio,at:chosen.at,finished:true}:{ratio:chosen.ratio,at:chosen.at};}}
+  if(['favorites','bookmarks','notes'].includes(info.type)&&current)merged=Object.assign(Object.create(null),incoming,current);
   if(['folder','clientId','googleClientId'].includes(info.type)&&current!==null)merged=current;
   before.set(key,old);writes.set(key,JSON.stringify(merged));
  }
