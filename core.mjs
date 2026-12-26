@@ -1,12 +1,19 @@
-export function titleOf(item){return item.name.replace(/\.txt$/i,'');}
-export function txtFiles(items){return items.filter(x=>(x.mimeType==='text/plain'||x.file)&&/\.txt$/i.test(x.name));}
+export function titleOf(item){return item.name.replace(/\.txt\s*$/i,'');}
+export function txtFiles(items){
+ return items.filter(x=>{
+  const mime=String(x.mimeType||'').toLowerCase();
+  if(mime.startsWith('application/vnd.google-apps.'))return false;
+  if(mime==='text/plain'||mime.startsWith('text/plain;'))return true;
+  return Boolean(x.file||mime)&&/\.txt\s*$/i.test(String(x.name||''));
+ });
+}
 export function normalizeDriveFile(file,driveId='gdrive'){
  return {
   id:file.id,
   driveId,
   name:file.name,
-  mimeType:file.mimeType||'text/plain',
-  file:{mimeType:file.mimeType||'text/plain'},
+  mimeType:file.mimeType||'',
+  file:{mimeType:file.mimeType||''},
   eTag:file.md5Checksum||file.version||file.modifiedTime||'',
   createdDateTime:file.createdTime||'',
   lastModifiedDateTime:file.modifiedTime||'',

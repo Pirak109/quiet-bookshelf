@@ -123,12 +123,12 @@ test('Drive helpers parse folder IDs, paginate files.list, and download via alt=
  assert.equal(parseFolderId('not a valid folder id!'),'');
 
  const pages=new Map([
-  ['',{files:[{id:'1',name:'a.txt',mimeType:'text/plain'}],nextPageToken:'p2'}],
-  ['p2',{files:[{id:'2',name:'b.txt',mimeType:'text/plain'},{id:'3',name:'note.md',mimeType:'text/markdown'}]}]
+  ['',{files:[{id:'1',name:'a.txt',mimeType:'text/plain'},{id:'4',name:'sjis.txt',mimeType:'application/octet-stream'}],nextPageToken:'p2'}],
+  ['p2',{files:[{id:'2',name:'b.txt',mimeType:'text/plain'},{id:'3',name:'note.md',mimeType:'text/markdown'},{id:'5',name:'converted.txt',mimeType:'application/vnd.google-apps.document'},{id:'6',name:'plain-no-ext',mimeType:'text/plain'}]}]
  ]);
  const raw=await allPages(async token=>pages.get(token));
  const books=txtFiles(raw.map(f=>normalizeDriveFile(f)));
- assert.deepEqual(books.map(b=>b.id),['1','2']);
+ assert.deepEqual(books.map(b=>b.id),['1','4','2','6']);
 
  let requestedUrl='',authHeader='';
  const payload=new TextEncoder().encode('作者名\nキャプション\n本文').buffer;

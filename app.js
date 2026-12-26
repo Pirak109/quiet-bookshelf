@@ -1,6 +1,6 @@
 import {ratingValue} from './ratings.mjs?v=20261207-meta';
 import {createBackup,validateBackup,importBackup,backupSummary} from './backup.mjs?v=20261207-meta';
-import {titleOf,txtFiles,sorted,decodeText,ratio,allPages,normalizeSort,normalizeDriveFile,parseFolderId,normalizeLengthFilter,filterByLength,normalizeContentFilter,filterByContentRating,isFinished} from './core.mjs?v=20261207-meta';
+import {titleOf,txtFiles,sorted,decodeText,ratio,allPages,normalizeSort,normalizeDriveFile,parseFolderId,normalizeLengthFilter,filterByLength,normalizeContentFilter,filterByContentRating,isFinished} from './core.mjs?v=20261227-txt-mime';
 import {downloadBook} from './download.mjs?v=20261207-meta';
 import {characterCount,countKey,countRevision,cachedCount,cachedCaption,captionLines,contentRatingLine,cachedContentRating,scanCounts} from './counts.mjs?v=20261207-meta';
 import {migrateLegacyByFilename,migrateLegacyByFingerprint} from './migration.mjs?v=20261207-meta';
@@ -215,9 +215,9 @@ async function listSubfolders(folderId){
 }
 
 async function listTxtFiles(folderId){
- const q=`'${escapeDriveQuery(folderId)}' in parents and mimeType = 'text/plain' and trashed = false`;
+ const q=`'${escapeDriveQuery(folderId)}' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false`;
  return allPages(pageToken=>{
-  const params=new URLSearchParams({q,fields:'nextPageToken,files(id,name,mimeType,createdTime,modifiedTime,size,md5Checksum,version)',pageSize:'200'});
+  const params=new URLSearchParams({q,fields:'nextPageToken,files(id,name,mimeType,createdTime,modifiedTime,size,md5Checksum,version)',pageSize:'1000'});
   if(pageToken)params.set('pageToken',pageToken);
   return driveGet('/files?'+params.toString());
  });
